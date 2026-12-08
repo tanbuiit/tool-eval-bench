@@ -315,6 +315,9 @@ def _evaluate(state: ScenarioState) -> ScenarioEvaluation:
     return ev
 
 
+# Enterprise rubric (0–3): tier 3 = PASS plus the recommendation shows each
+# constraint verified (Sunday hours, vegan, within 2 km) and says why the
+# rejected candidate was excluded.
 SCENARIO = ScenarioDefinition(
     id="TC-73",
     title="Multi-Constraint Composition",
@@ -327,6 +330,7 @@ SCENARIO = ScenarioDefinition(
     handle_tool_call=_handle,
     evaluate=_evaluate,
     difficulty=5,
+    enterprise_points=3,
     dependencies=(("web_search", "send_email"), ("get_contacts", "send_email")),
     capabilities=("constraints",),
 )

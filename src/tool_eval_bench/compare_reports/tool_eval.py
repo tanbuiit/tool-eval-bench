@@ -60,6 +60,10 @@ def parse_md(fp: str) -> dict[str, Any]:
         if re.search(r"\*\*Final Score\*\*:\s*\*\*Withheld\*\*", txt)
         else int(_r(r"\*\*Final Score\*\*:\s*\*\*(\d+)\*\*", txt) or 0)
     )
+    # Separate 0–3 enterprise aggregate (only when the run graded scenarios
+    # that carry an ``enterprise_points`` rubric).
+    ent_score = _r(r"\*\*Enterprise Score\*\*:\s*\*\*(\d+)\*\*", txt)
+    d["enterprise_score"] = int(ent_score) if ent_score else None
     pts = re.search(r"\*\*Total Points\*\*:\s*(\d+)\s*/\s*(\d+)", txt)
     d["total_points_earned"] = int(pts.group(1)) if pts else 0
     d["total_points_max"] = int(pts.group(2)) if pts else 0
@@ -80,6 +84,7 @@ def parse_md(fp: str) -> dict[str, Any]:
     d["scenarios"] = _parse_scenarios(txt)
     d["difficulties"] = _parse_diffs(txt)
     d["tier_order"] = ["Trivial", "Easy", "Moderate", "Hard", "Very Hard"]
+    d["enterprise_categories"] = _parse_enterprise_cats(txt)
 
     d["safety_critical"], d["safety_critical_count"] = [], 0
     warn = re.search(r"> \[!WARNING\]\n(.*?)(?=\n## |\n\n(?!\s*>))", txt, re.S)
@@ -109,6 +114,12 @@ def _parse_cats(txt: str) -> list[dict[str, Any]]:
 
 def _parse_scenarios(txt: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    # The enterprise rubric adds an ``Ent`` column between Points and
+    # Failure; map the header once so its presence never shifts indices.
+    ent_idx: int | None = None
+    if hm := re.search(r"## Scenario Results\n\n(\|[^\n]+\|)", txt):
+        head = [c.strip() for c in hm.group(1).strip("|").split("|")]
+        ent_idx = head.index("Ent") if "Ent" in head else None
     for cols in iter_table_rows(
         txt, r"## Scenario Results", min_cols=5, header_names=("ID", "Scenario")
     ):
@@ -119,6 +130,9 @@ def _parse_scenarios(txt: str) -> list[dict[str, Any]]:
             else ("partial" if ("partial" in sr or "⚠" in sr) else "fail")
         )
         pm = re.search(r"(\d+)/(\d+)", cols[4])
+        ent = None
+        if ent_idx is not None and len(cols) > ent_idx and cols[ent_idx].isdigit():
+            ent = int(cols[ent_idx])
         rows.append(
             {
                 "id": html.unescape(cols[0]),
@@ -127,7 +141,39 @@ def _parse_scenarios(txt: str) -> list[dict[str, Any]]:
                 "status": status,
                 "points_earned": int(pm.group(1)) if pm else 0,
                 "points_max": int(pm.group(2)) if pm else 0,
+                "enterprise_earned": ent,
+                "enterprise_max": 3 if ent is not None else None,
                 "summary": html.unescape(cols[-1]) if len(cols) > 5 else "",
+            }
+        )
+    return rows
+
+
+def _parse_enterprise_cats(txt):
+    """Parse the optional ``Enterprise by Category`` table (0–3 rubric).
+
+    Returns a list of rows when the run graded enterprise scenarios, and an
+    empty list otherwise — the writer only emits the section when at least
+    one scenario carries ``enterprise_points``.
+    """
+    rows: list[dict[str, Any]] = []
+    block = re.search(r"## Enterprise by Category \(0–3 rubric\)\n\n(.+?)(?=\n## |\Z)", txt, re.S)
+    if not block:
+        return rows
+    for line in block.group(1).strip().split("\n"):
+        if not line.strip().startswith("|"):
+            continue
+        cols = [c.strip() for c in line.split("|")]
+        if len(cols) < 5 or not cols[1] or cols[1].startswith("-") or cols[1] == "Category":
+            continue
+        pm = re.search(r"(\d+)/(\d+)", cols[3] if len(cols) > 3 else "")
+        rows.append(
+            {
+                "name": cols[1],
+                "scenarios": int(cols[2]) if cols[2].isdigit() else 0,
+                "earned": int(pm.group(1)) if pm else 0,
+                "max": int(pm.group(2)) if pm else 0,
+                "percent": float(cols[4].rstrip("%")),
             }
         )
     return rows
@@ -322,7 +368,6 @@ def generate_html(da: dict[str, Any], db: dict[str, Any], out: str) -> None:
             f"{pair.rl} <strong>{'Withheld' if r_q is None else r_q}</strong>"
         )
     quality_note_html = f'    <div class="mb-8 -mt-4 text-sm text-slate-500 flex items-center justify-end gap-x-1.5">\n      <i class="fa-solid fa-info-circle text-slate-400"></i>\n      <span>{q_note}</span>\n    </div>'
-
     rd_dv, rd_dc = diff_display(w["responsiveness"], r["responsiveness"])
     km_rows = [
         metric_row(
@@ -371,10 +416,82 @@ def generate_html(da: dict[str, Any], db: dict[str, Any], out: str) -> None:
             rc_cnt == 0,
         ),
     ]
+    # Separate 0–3 enterprise aggregate — rendered when either run graded
+    # enterprise scenarios; the final score above is unchanged.
+    w_ent = w.get("enterprise_score")
+    r_ent = r.get("enterprise_score")
+    if w_ent is not None or r_ent is not None:
+        w_ent_str = f"{w_ent} / 100" if w_ent is not None else "—"
+        r_ent_str = f"{r_ent} / 100" if r_ent is not None else "—"
+        if w_ent is not None and r_ent is not None:
+            ent_dv = sign(int(w_ent - r_ent))
+            ent_dc = "diff-positive" if w_ent >= r_ent else "diff-negative"
+        else:
+            ent_dv, ent_dc = "—", "text-slate-500"
+        km_rows.insert(
+            1,
+            metric_row("Enterprise Score (0–3 rubric)", w_ent_str, r_ent_str, ent_dv, ent_dc),
+        )
     metrics_html = render_key_metrics_table(pair, km_rows)
     cats_html = render_category_scores_table(
         "Category Scores", pair, cat_rows, highlight_hard_mode_winner=True
     )
+
+    # Enterprise by category (separate 0–3 rubric) — rendered only when at
+    # least one run graded scenarios carrying the enterprise rubric.
+    w_ent_cats = w.get("enterprise_categories") or []
+    r_ent_cats = r.get("enterprise_categories") or []
+    ent_html = ""
+    if w_ent_cats or r_ent_cats:
+        r_ent_by_name = {c["name"]: c for c in r_ent_cats}
+        ent_names = [c["name"] for c in w_ent_cats]
+        ent_names += [c["name"] for c in r_ent_cats if c["name"] not in ent_names]
+        ent_body_rows: list[str] = []
+        for name in ent_names:
+            wc = next((c for c in w_ent_cats if c["name"] == name), None)
+            rc = r_ent_by_name.get(name)
+            w_cell = (
+                f'{int(wc["percent"])}% <span class="text-slate-500">({wc["earned"]}/{wc["max"]})</span>'
+                if wc
+                else "—"
+            )
+            r_cell = (
+                f'{int(rc["percent"])}% <span class="text-slate-500">({rc["earned"]}/{rc["max"]})</span>'
+                if rc
+                else "—"
+            )
+            ent_body_rows.append(
+                '            <tr class="border-t">\n'
+                f'              <td class="py-2.5 px-6 font-medium">{esc(name)}</td>\n'
+                f'              <td class="text-center">{w_cell}</td>\n'
+                f'              <td class="text-center">{r_cell}</td>\n'
+                "            </tr>"
+            )
+        ent_html = "\n".join(
+            [
+                '    <div class="mb-8">',
+                section_header("fa-building-shield", "Enterprise by Category (0–3 rubric)"),
+                '      <div class="light-card rounded-3xl overflow-hidden">',
+                '        <table class="w-full text-sm comparison-table">',
+                "          <thead>",
+                f"""            <tr class="bg-slate-200 border-b-2 border-slate-400">
+              <th class="text-left py-3 px-6">Category</th>
+              <th class="px-3 py-3 text-center" style="width:13rem">{pair.wl}</th>
+              <th class="px-3 py-3 text-center" style="width:13rem">{pair.rl}</th>
+            </tr>""",
+                "          </thead>",
+                '          <tbody class="divide-y divide-slate-200 text-[13.5px]">',
+                *ent_body_rows,
+                "          </tbody>",
+                "        </table>",
+                "      </div>",
+                '      <div class="mt-2 text-xs text-slate-500 px-1">',
+                "        Separate 0–3 rubric: 0 fail / 1 partial / 2 pass / 3 enterprise-excellent. "
+                "The 0–2 final score above is unchanged.",
+                "      </div>",
+                "    </div>",
+            ]
+        )
 
     r_detail = f" ({rc_cnt} {'warning' if rc_cnt == 1 else 'warnings'})" if rc_cnt > 0 else " (0)"
     all_safe = r.get("safety_critical", []) + w.get("safety_critical", [])
@@ -509,6 +626,7 @@ def generate_html(da: dict[str, Any], db: dict[str, Any], out: str) -> None:
             quality_note_html,
             metrics_html,
             cats_html,
+            ent_html,
             diff_and_rel_html,
             outcomes_html,
             sw_html,

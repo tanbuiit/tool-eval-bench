@@ -22,6 +22,7 @@ from tool_eval_bench.domain.scenarios import (
     ScenarioReportMetadata,
     ScenarioResult,
     ScenarioStatus,
+    enterprise_tier,
 )
 from tool_eval_bench.domain.wire_hygiene import (
     dominant_parser_family,
@@ -160,6 +161,11 @@ def _render_header_block(
             f"(scope {reviewer.get('scope', '?')}, up to {reviewer.get('max_rounds', '?')} "
             f"review(s) per turn, temperature {reviewer.get('temperature', '?')}); "
             "the score belongs to the pair, not to the model alone"
+        )
+    if summary.enterprise_score is not None:
+        md.append(
+            f"- **Enterprise Score**: **{summary.enterprise_score:.0f}** / 100 "
+            "_(0–3 rubric; the 0–2 final score is unchanged)_"
         )
     if summary.weighted_score is not None:
         md.append(
@@ -341,6 +347,25 @@ def _append_category_and_scenario_tables(
             f"| {_markdown_table_cell(cs.label)} | {cs.earned} | {cs.max_points} | {cs.percent}% |"
         )
 
+    if summary.enterprise_category_scores:
+        md.extend(
+            [
+                "",
+                "## Enterprise by Category (0–3 rubric)",
+                "",
+                "Only scenarios that opt in via `enterprise_points` appear here; the "
+                "0–2 category percentages above are unchanged.",
+                "",
+                "| Category | Scenarios | Points | Score |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for ecs in summary.enterprise_category_scores:
+            md.append(
+                f"| {_markdown_table_cell(ecs.label)} | {ecs.scenario_count} "
+                f"| {ecs.earned}/{ecs.max_points} | {ecs.percent}% |"
+            )
+
     if summary.capability_scores:
         md.extend(
             [
@@ -360,15 +385,24 @@ def _append_category_and_scenario_tables(
                 f"| {cap.percent}% | {', '.join(cap.scenario_ids)} |"
             )
 
-    md.extend(
-        [
-            "",
-            "## Scenario Results",
-            "",
-            "| ID | Title | Diff | Status | Points | Failure | Summary |",
-            "|---|---|:---:|---:|---:|---|---|",
-        ]
+    md.extend(["", "## Scenario Results", ""])
+    # The separate 0–3 enterprise column renders only when at least one
+    # scenario in the run carries an ``enterprise_points`` rubric; the 0–2
+    # points column is unchanged and keeps its meaning.
+    graded_enterprise = any(
+        (metadata := scenario_metadata.get(r.scenario_id)) is not None
+        and metadata.enterprise_points is not None
+        for r in summary.scenario_results
     )
+    if graded_enterprise:
+        md.append("| ID | Title | Diff | Status | Points | Ent | Failure | Summary |")
+        md.append("|---|---|:---:|---:|---:|---:|---|---|")
+    else:
+        md.append("| ID | Title | Diff | Status | Points | Failure | Summary |")
+        md.append("|---|---|:---:|---:|---:|---|---|")
+
+    excluded_ids = set(summary.excluded_scenarios)
+
     for r in summary.scenario_results:
         emoji = STATUS_EMOJI.get(r.status, "?")
         metadata = scenario_metadata.get(r.scenario_id)
@@ -381,11 +415,24 @@ def _append_category_and_scenario_tables(
             title = metadata.title if metadata else r.scenario_id
             note = f" ({r.note})" if r.note else ""
             detail = f"{r.summary}{note}"
-        md.append(
+        row = (
             f"| {_markdown_table_cell(r.scenario_id)} | {_markdown_table_cell(title)} | {diff_str} | "
-            f"{emoji} {_markdown_table_cell(r.status.value)} | {r.points}/2 | "
-            f"{_markdown_table_cell(failure)} | {_markdown_table_cell(detail)} |"
+            f"{emoji} {_markdown_table_cell(r.status.value)} | {r.points}/2 |"
         )
+        if graded_enterprise:
+            # Infrastructure-excluded scenarios leave the enterprise
+            # denominator too, so they show an en dash rather than tier 0.
+            ent = (
+                "—"
+                if r.scenario_id in excluded_ids
+                or not metadata
+                or metadata.enterprise_points is None
+                else str(enterprise_tier(r.status, r.points, metadata.enterprise_points))
+            )
+            row += f" {_markdown_table_cell(ent)} |"
+        row += f" {_markdown_table_cell(failure)} | {_markdown_table_cell(detail)} |"
+        md.append(row)
+
     if held_out:
         md.extend(_render_held_out_note(sorted(held_out), scenario_packs))
 

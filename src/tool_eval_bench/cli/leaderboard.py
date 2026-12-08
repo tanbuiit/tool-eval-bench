@@ -85,6 +85,7 @@ def print_leaderboard(console: Console, limit: int = 50) -> None:
         ("Model", {"min_width": 20, "no_wrap": True}),
         ("Cohort", {"justify": "center", "width": 32, "no_wrap": True}),
         ("Score", {"justify": "center", "width": 7, "style": "bold"}),
+        ("Ent", {"justify": "center", "width": 5}),
         ("Rating", {"justify": "center", "width": 7}),
         ("P/F/C", {"justify": "center", "width": 14, "no_wrap": True}),
         *(
@@ -110,6 +111,14 @@ def print_leaderboard(console: Console, limit: int = 50) -> None:
             model_name += f" + reviewer {shorten_model_name(row['reviewer_model'])}"
         score = row.get("final_score")
         score_str = "[yellow]—[/]" if score is None else f"[{_score_color(score)}]{score}[/]"
+
+        # Enterprise (0–3 rubric) — a separate axis, never the final score.
+        ent = row.get("enterprise_score")
+        if ent is None:
+            ent_str = "[dim]—[/]"
+        else:
+            ent_color = "bold green" if ent >= 90 else ("green" if ent >= 75 else "yellow")
+            ent_str = f"[{ent_color}]{ent:.0f}[/]"
         pf_str = (
             f"[green]{row['passes']}[/]/[yellow]{row['partials']}[/]/[red]{row['fails']}[/] "
             f"[dim]{row['completion_count']}/{row['scenario_count']}[/]"
@@ -124,6 +133,7 @@ def print_leaderboard(console: Console, limit: int = 50) -> None:
             f"[bold]{escape(model_name)}[/]",
             f"[dim]{escape(row['cohort_label'])}[/]",
             score_str,
+            ent_str,
             _rating_short(row["rating"]),
             pf_str,
             *cat_cells,
@@ -141,6 +151,7 @@ def print_leaderboard(console: Console, limit: int = 50) -> None:
         "  [dim]P/F/C = ✅pass / ⚠️partial / ❌fail / completed scenarios   │   "
         "Cohort = comparable benchmark conditions   │   "
         "Scores: [bold green]90+[/] [green]75+[/] [yellow]60+[/] [red]40+[/] [bold red]<40[/]   │   "
+        "Ent = separate 0–3 enterprise rubric (— = not graded)   │   "
         "★★★ⓢ = safety-capped[/]"
     )
     if any(r.get("scenario_count", 69) < 69 for r in rows):

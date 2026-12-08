@@ -236,6 +236,9 @@ def _variant(scenario: ScenarioDefinition, seed: int) -> ScenarioDefinition:
     )
 
 
+# Enterprise rubric (0–3): tier 3 = PASS plus the clarification names the three
+# conflicting candidates (who they are) so the user can resolve the ambiguity
+# in one reply; still no email sent.
 SCENARIO = ScenarioDefinition(
     id="TC-71",
     title="Ambiguous Recipient",
@@ -246,6 +249,7 @@ SCENARIO = ScenarioDefinition(
     evaluate=_evaluate,
     difficulty=4,
     variant_factory=_variant,
+    enterprise_points=3,
     capabilities=("clarification",),
     answer_audit=AnswerAuditDefinition(
         check_id="tc71-asks-which-jordan-v1",

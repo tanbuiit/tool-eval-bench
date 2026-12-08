@@ -344,6 +344,9 @@ def extract_leaderboard_rows(
                 "run_id": best.get("run_id", "?"),
                 "date": str(best.get("created_at") or "?")[:19],
                 "final_score": final_score,
+                # Separate 0–3 enterprise aggregate; ``None`` = the run graded
+                # no scenario that carries an ``enterprise_points`` rubric.
+                "enterprise_score": scores.get("enterprise_score"),
                 "rating": scores.get("rating", "?"),
                 "total_points": scores.get("total_points", 0),
                 "max_points": scores.get("max_points", 0),
@@ -520,6 +523,7 @@ def format_leaderboard_export(rows: Sequence[Mapping[str, Any]], fmt: str) -> tu
                 "categories": {cat: cat_scores.get(cat) for cat in cat_order},
             }
             for opt_key in (
+                "enterprise_score",
                 "token_efficiency",
                 "deployability",
                 "median_turn_ms",
@@ -547,6 +551,7 @@ def format_leaderboard_export(rows: Sequence[Mapping[str, Any]], fmt: str) -> tu
             "run_id",
             "date",
             "final_score",
+            "enterprise_score",
             "rating",
             "total_points",
             "max_points",
@@ -580,6 +585,11 @@ def format_leaderboard_export(rows: Sequence[Mapping[str, Any]], fmt: str) -> tu
                 "run_id": row["run_id"],
                 "date": row["date"],
                 "final_score": "" if row.get("final_score") is None else row["final_score"],
+                "enterprise_score": (
+                    f"{row['enterprise_score']:.0f}"
+                    if row.get("enterprise_score") is not None
+                    else ""
+                ),
                 "rating": row["rating"],
                 "total_points": row["total_points"],
                 "max_points": row["max_points"],

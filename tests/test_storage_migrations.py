@@ -190,7 +190,7 @@ def test_add_column_tolerates_only_an_existing_column() -> None:
         conn.close()
 
 
-def test_v5_database_migrates_to_v6_and_query_plans_use_indexes(tmp_path: Path) -> None:
+def test_v5_database_migrates_to_v7_and_query_plans_use_indexes(tmp_path: Path) -> None:
     db_path = tmp_path / "v5.sqlite"
     with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute(
@@ -224,7 +224,7 @@ def test_v5_database_migrates_to_v6_and_query_plans_use_indexes(tmp_path: Path) 
     with closing(sqlite3.connect(db_path)) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         indexes = {row[1] for row in conn.execute("PRAGMA index_list(scenario_runs)")}
-        assert version == _SCHEMA_VERSION == 6
+        assert version == _SCHEMA_VERSION == 7
         assert {
             "idx_scenario_runs_session_id",
             "idx_scenario_runs_type_status_created",

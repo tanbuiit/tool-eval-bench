@@ -21,14 +21,18 @@ import ast
 import hashlib
 from pathlib import Path
 
-EVAL_RUBRIC_VERSION: str = "4"
+EVAL_RUBRIC_VERSION: str = "5"
 LOCALE_VERSION: str = "3"
 NOISE_VERSION: str = "2"
 
 # Pinned 16-hex SHA-256 digest of normalized ASTs across ``evals/**/*.py`` and
 # ``runner/orchestrator/**/*.py``. Verified in CI by
 # ``tests/test_rubric_cohorts.py::test_rubric_ast_fingerprint_matches_source``.
-RUBRIC_AST_FINGERPRINT: str = "a046ee4cfc1eea33"
+# v5: fork branch adds the separate 0–3 enterprise scoring axis
+# (``enterprise_points`` on scenarios + enterprise tier scoring in the
+# orchestrator). The 0–2 final_score verdicts are unchanged, but the new axis
+# is scoring output, so runs group into their own cohort.
+RUBRIC_AST_FINGERPRINT: str = "633588539b11c2cd"
 
 _DOCSTRING_OWNERS = (
     ast.Module,

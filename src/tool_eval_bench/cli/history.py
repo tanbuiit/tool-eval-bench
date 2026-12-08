@@ -136,6 +136,7 @@ def print_history(console: Console) -> None:
         ("Session", {"width": 8, "no_wrap": True}),
         ("Model", {"min_width": 20}),
         ("Score", {"justify": "right", "width": 8}),
+        ("Ent", {"justify": "right", "width": 5}),
         ("Rating", {"min_width": 16}),
         ("Context", {"min_width": 25, "no_wrap": True}),
         ("Date", {"width": 20}),
@@ -145,6 +146,9 @@ def print_history(console: Console) -> None:
     for run in runs:
         scores = run.get("scores") or {}
         score = _format_stored_score(scores, compact=True)
+        # Separate 0–3 enterprise aggregate (— = no scenario carried a rubric).
+        ent = scores.get("enterprise_score")
+        ent_str = f"{ent:.0f}" if ent is not None else "—"
         rating = escape(str(scores.get("rating", "")))
         if run.get("status") != RUN_STATUS_COMPLETED:
             status = escape(str(run.get("status", "unknown")))
@@ -157,6 +161,7 @@ def print_history(console: Console) -> None:
             f"[dim]{escape(str(sid)[:8])}[/]" if sid else "[dim]—[/]",
             escape(_paired_model_label(run, str(run.get("model", "?")))),
             f"[bold]{escape(str(score))}[/]",
+            f"[dim]{ent_str}[/]",
             rating,
             f"[dim]{context}[/]" if context else "[dim]—[/]",
             f"[dim]{escape(run.get('created_at', '?')[:19])}[/]",
@@ -410,10 +415,21 @@ def compare_runs(console: Console, run_id_a: str, run_id_b: str) -> None:
     sd = comparison["summary"]
     total_delta = sd["total_delta"]
     delta_color = "green" if total_delta > 0 else ("red" if total_delta < 0 else "dim")
+    ent_a = (run_a.get("scores") or {}).get("enterprise_score")
+    ent_b = (run_b.get("scores") or {}).get("enterprise_score")
+    ent_line = ""
+    if ent_a is not None or ent_b is not None:
+        ent_a_str = f"{ent_a:.0f}" if ent_a is not None else "—"
+        ent_b_str = f"{ent_b:.0f}" if ent_b is not None else "—"
+        ent_line = (
+            f"\n  [bold]Enterprise (0–3 rubric):  {ent_a_str} → {ent_b_str}[/]"
+            "\n  [dim]Enterprise is a separate 0–3 axis; the 0–2 final score is unchanged.[/]"
+        )
     summary_text = (
         f"  [green]↑ {sd['improved']} improved[/]  [red]↓ {sd['regressed']} regressed[/]  [dim]= {sd['unchanged']} unchanged[/]\n"
         f"  [bold]Points: {sd['total_points_a']} → {sd['total_points_b']} ([{delta_color}]{'+' if total_delta > 0 else ''}{total_delta}[/])[/]\n"
         f"  [bold]Score:  {_format_stored_score(run_a.get('scores') or {})} → {_format_stored_score(run_b.get('scores') or {})}[/]"
+        f"{ent_line}"
     )
     console.print(Panel(summary_text, border_style="bright_cyan", padding=(0, 2)))
     _print_paired_stats(console, id_a, id_b, {}, {}, [], paired=comparison["paired_stats"])

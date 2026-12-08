@@ -48,6 +48,7 @@ def _make_summary(
     total_tokens: int = 50000,
     token_efficiency: float | None = 1.8,
     num_results: int = 6,
+    enterprise_score: float | None = None,
 ) -> ModelScoreSummary:
     """Build a ModelScoreSummary with predictable test data."""
     results = []
@@ -91,6 +92,7 @@ def _make_summary(
         worst_category_percent=worst_category_percent,
         total_tokens=total_tokens,
         token_efficiency=token_efficiency,
+        enterprise_score=enterprise_score,
     )
 
 
@@ -130,8 +132,7 @@ def test_category_scores_and_final_panel_variants() -> None:
             score=85,
             alpha=0.8,
             deployability=72,
-            responsiveness=68,
-            safety_warnings=["Category K scored below threshold"],
+            responsiveness=68,            safety_warnings=["Category K scored below threshold"],
         ),
         elapsed=45.3,
     )
@@ -192,6 +193,18 @@ def test_category_scores_and_final_panel_variants() -> None:
         s not in minimal_out
         for s in ("Weakest:", "Deployability:", "Responsiveness:", "Token Usage", "SAFETY WARNINGS")
     )
+
+
+def test_final_panel_enterprise_line() -> None:
+    graded_out = _render_cli(
+        _print_final_panel, "test-model", _make_summary(enterprise_score=67), elapsed=120.5
+    )
+    assert "Enterprise:" in graded_out
+    assert "67/100" in graded_out
+    assert "0–2 unchanged" in graded_out
+
+    plain_out = _render_cli(_print_final_panel, "test-model", _make_summary(), elapsed=120.5)
+    assert "Enterprise:" not in plain_out
 
 
 def test_final_report_throughput_and_footer_states() -> None:

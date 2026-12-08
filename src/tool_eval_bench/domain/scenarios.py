@@ -335,6 +335,12 @@ class ScenarioDefinition:
     # one; reports break Hard Mode down by them.
     capabilities: tuple[str, ...] = ()
     answer_audit: AnswerAuditDefinition | None = None
+    # Optional enterprise tier for the 3-scale enterprise grading (0–3).
+    # ``None`` (the default) means the scenario has no enterprise rubric and is
+    # excluded from the separate ``enterprise_score`` aggregate; the 0–2
+    # ``final_score`` is never affected.  Semantics: 2 = pass, 3 = pass +
+    # enterprise-excellent per the scenario's rubric (see docs/methodology.md).
+    enterprise_points: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -363,6 +369,10 @@ class ScenarioReportMetadata:
     category: Category
     difficulty: int | None = None
     held_out: bool = False
+    # Optional enterprise rubric (0–3) for display.  ``None`` (the default)
+    # means the scenario has no enterprise rubric and shows no enterprise
+    # value; the 0–2 ``final_score`` is never affected.
+    enterprise_points: int | None = None
 
 
 def scenario_report_metadata(
@@ -379,9 +389,38 @@ def scenario_report_metadata(
             category=scenario.category,
             difficulty=scenario.difficulty,
             held_out=scenario.held_out,
+            enterprise_points=scenario.enterprise_points,
         )
         for scenario in scenarios
     }
+
+
+def enterprise_tier(
+    status: ScenarioStatus,
+    points: int,
+    enterprise_points: int | None,
+) -> int | None:
+    """Map one graded outcome to the 0–3 enterprise tier, or ``None``.
+
+    Display-side counterpart of ``evals.helpers.enterprise_score_earned``:
+    report writers only hold ``ScenarioReportMetadata`` (they must not import
+    evaluators), so the tier rule lives here in the domain layer where both
+    the scorer and the renderers can share it.
+
+    * ``enterprise_points is None`` — no enterprise rubric, excluded (``None``).
+    * FAIL → 0 · PARTIAL → 1 · PASS → 2.
+    * PASS with full marks (2/2) on a rubric that tops out at 3
+      (``enterprise_points >= 3``) → 3, the "enterprise-excellent" tier.
+    """
+    if enterprise_points is None:
+        return None
+    if status is ScenarioStatus.FAIL:
+        return 0
+    if status is ScenarioStatus.PARTIAL:
+        return 1
+    if enterprise_points >= 3 and points == 2:
+        return 3
+    return 2
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +459,24 @@ class CapabilityScore:
     max_points: int
     percent: float
     scenario_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class EnterpriseCategoryScore:
+    """Enterprise (0–3) points earned within one category.
+
+    Only categories with at least one graded scenario that opts in via
+    ``ScenarioDefinition.enterprise_points`` appear here.  ``max_points`` is
+    the number of graded enterprise scenarios in the category × 3, mirroring
+    how ``enterprise_score`` divides by N × 3 rather than N × 2.
+    """
+
+    category: Category
+    label: str
+    earned: int
+    max_points: int = 0
+    percent: float = 0.0
+    scenario_count: int = 0
 
 
 @dataclass
@@ -595,6 +652,14 @@ class ModelScoreSummary:
     token_efficiency: float | None = None
     # Difficulty-weighted score (None unless --weight-by-difficulty is used)
     weighted_score: int | None = None
+    # Separate enterprise aggregate (0–100) over the scenarios that opt in via
+    # ``ScenarioDefinition.enterprise_points`` (0–3).  ``None`` when no
+    # scenario in the run carries an enterprise rubric.  The 0–2
+    # ``final_score`` is computed independently and never changes.
+    enterprise_score: float | None = None
+    # Per-category enterprise (0–3) breakdown.  Empty when no scenario in the
+    # run carries an enterprise rubric.
+    enterprise_category_scores: list[EnterpriseCategoryScore] = field(default_factory=list)
     # Scenario IDs dropped from scoring because the endpoint failed them
     # (timeout / connection error / 5xx). See INFRASTRUCTURE_FAILURE_KINDS.
     excluded_scenarios: list[str] = field(default_factory=list)
@@ -657,6 +722,20 @@ class ModelScoreSummary:
                 d["token_efficiency"] = round(self.token_efficiency, 2)
         if self.weighted_score is not None:
             d["weighted_score"] = self.weighted_score
+        if self.enterprise_score is not None:
+            d["enterprise_score"] = self.enterprise_score
+            if self.enterprise_category_scores:
+                d["enterprise_categories"] = [
+                    {
+                        "category": ecs.category.value,
+                        "label": ecs.label,
+                        "earned": ecs.earned,
+                        "max": ecs.max_points,
+                        "percent": ecs.percent,
+                        "scenarios": ecs.scenario_count,
+                    }
+                    for ecs in self.enterprise_category_scores
+                ]
         if self.excluded_scenarios:
             d["excluded_scenarios"] = self.excluded_scenarios
             d["completion_rate"] = round(self.completion_rate, 1)

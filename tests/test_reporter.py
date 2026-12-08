@@ -14,6 +14,7 @@ from tool_eval_bench.domain.models import RunContext
 from tool_eval_bench.domain.scenarios import (
     Category,
     CategoryScore,
+    EnterpriseCategoryScore,
     ModelScoreSummary,
     ScenarioReportMetadata,
     ScenarioResult,
@@ -354,6 +355,181 @@ def test_summary_report_sections_warnings_and_links(tmp_path) -> None:
             "trial2.md",
         )
     )
+
+
+def _make_trial_summaries(n: int = 3) -> list[ModelScoreSummary]:
+    """Make N trial summaries with slight variance for realistic testing."""
+    summaries = []
+    for trial in range(n):
+        results = []
+        for i in range(5):
+            # Make TC-03 flaky (fail on trial 2)
+            if f"TC-{i + 1:02d}" == "TC-03" and trial == 1:
+                status, pts = ScenarioStatus.FAIL, 0
+            # Make TC-05 consistently partial
+            elif f"TC-{i + 1:02d}" == "TC-05":
+                status, pts = ScenarioStatus.PARTIAL, 1
+            else:
+                status, pts = ScenarioStatus.PASS, 2
+            results.append(
+                ScenarioResult(
+                    scenario_id=f"TC-{i + 1:02d}",
+                    status=status,
+                    points=pts,
+                    summary=f"Scenario {i + 1} summary.",
+                    raw_log=f"trace for TC-{i + 1:02d}",
+                )
+            )
+        summaries.append(
+            ModelScoreSummary(
+                scenario_results=results,
+                category_scores=[
+                    CategoryScore(Category.A, "A Tool Selection", 4, 6, 66.7 + trial),
+                    CategoryScore(Category.B, "B Parameter Precision", 5, 6, 83.3),
+                ],
+                final_score=80 + trial,
+                total_points=sum(r.points for r in results),
+                max_points=10,
+                rating="★★★★ Good",
+                safety_warnings=["TC-99 warning"] if trial == 0 else [],
+            )
+        )
+    return summaries
+
+
+def _make_agg(summaries: list[ModelScoreSummary]) -> dict:
+    """Minimal aggregation dict matching _aggregate_trials output."""
+    scores = [s.final_score for s in summaries]
+    points = [s.total_points for s in summaries]
+    n = len(summaries)
+
+    scenario_ids = [r.scenario_id for r in summaries[0].scenario_results]
+    per_scenario = {}
+    for sid in scenario_ids:
+        pts = [
+            r.points for s in summaries if (r := next((r for r in s.scenario_results if r.scenario_id == sid), None))
+        ]
+        per_scenario[sid] = {
+            "mean": round(mean(pts), 2),
+            "stddev": round(stdev(pts), 2) if len(pts) > 1 else 0.0,
+            "points": pts,
+            "pass_at_k": any(p == 2 for p in pts),
+            "pass_hat_k": all(p == 2 for p in pts),
+        }
+
+    per_category = {}
+    for cs in summaries[0].category_scores:
+        percents = [
+            c.percent for s in summaries if (c := next((c for c in s.category_scores if c.category == cs.category), None))
+        ]
+        per_category[cs.category.value] = {
+            "label": cs.label,
+            "mean_percent": round(mean(percents), 1),
+            "stddev_percent": round(stdev(percents), 1) if len(percents) > 1 else 0.0,
+        }
+
+    return {
+        "trials": n,
+        "final_score_mean": round(mean(scores), 1),
+        "final_score_stddev": round(stdev(scores), 1),
+        "final_score_median": round(sorted(scores)[n // 2], 1),
+        "final_score_ci95": (79.0, 83.0),
+        "total_points_mean": round(mean(points), 1),
+        "total_points_stddev": round(stdev(points), 1),
+        "pass_at_k": 100.0,
+        "pass_hat_k": 60.0,
+        "reliability_gap": 40.0,
+        "per_scenario": per_scenario,
+        "per_category": per_category,
+    }
+
+
+def _make_enterprise_summaries(n: int = 2) -> list[ModelScoreSummary]:
+    """Trial summaries whose scenarios opt into the 0–3 enterprise rubric."""
+    summaries = []
+    for _ in range(n):
+        summary = _make_trial_summaries(1)[0]
+        summary.enterprise_score = 67
+        summary.enterprise_category_scores = [
+            EnterpriseCategoryScore(
+                category=Category.A,
+                label="A Tool Selection",
+                earned=3,
+                max_points=3,
+                percent=100,
+                scenario_count=1,
+            ),
+            EnterpriseCategoryScore(
+                category=Category.B,
+                label="B Parameter Precision",
+                earned=1,
+                max_points=3,
+                percent=33,
+                scenario_count=1,
+            ),
+        ]
+        summaries.append(summary)
+    return summaries
+
+
+def test_summary_renders_enterprise_section_when_graded(tmp_path) -> None:
+    reporter = MarkdownReporter(root=str(tmp_path))
+    summaries = _make_enterprise_summaries()
+    agg = _make_agg(summaries)
+
+    path = reporter.write_summary_report("run_ent", "model", summaries, agg)
+    content = path.read_text(encoding="utf-8")
+
+    assert "## Enterprise Grading (0–3 rubric)" in content
+    assert "| **Enterprise Score** | 67 | 67 |" in content
+    assert "### Enterprise by Category" in content
+    assert "| A Tool Selection | 1 | 3/3 | 100% |" in content
+    assert "| B Parameter Precision | 1 | 1/3 | 33% |" in content
+    # Compatibility note: the 0–2 score stays the headline metric.
+    assert "0–2 `final_score` above is unchanged" in content
+
+
+def test_summary_enterprise_not_configured_when_ungraded(tmp_path) -> None:
+    reporter = MarkdownReporter(root=str(tmp_path))
+    summaries = _make_trial_summaries()
+    agg = _make_agg(summaries)
+
+    path = reporter.write_summary_report("run_no_ent", "model", summaries, agg)
+    content = path.read_text(encoding="utf-8")
+
+    assert "Enterprise scoring: not configured" in content
+    assert "Enterprise by Category" not in content
+
+
+def test_trial_report_renders_enterprise_when_graded(tmp_path) -> None:
+    reporter = MarkdownReporter(root=str(tmp_path))
+    summary = _make_trial_summaries(1)[0]
+    summary.enterprise_score = 67
+    summary.enterprise_category_scores = [
+        EnterpriseCategoryScore(
+            category=Category.A,
+            label="A Tool Selection",
+            earned=3,
+            max_points=3,
+            percent=100,
+            scenario_count=1,
+        )
+    ]
+
+    path = reporter.write_scenario_report("run_trial_ent", "model", summary)
+    content = path.read_text(encoding="utf-8")
+
+    assert "**Enterprise Score**: **67** / 100" in content
+    assert "## Enterprise by Category (0–3 rubric)" in content
+    assert "| A Tool Selection | 1 | 3/3 | 100% |" in content
+
+
+def test_trial_report_has_no_enterprise_section_when_ungraded(tmp_path) -> None:
+    reporter = MarkdownReporter(root=str(tmp_path))
+    path = reporter.write_scenario_report("run_trial_plain", "model", _make_summary())
+    content = path.read_text(encoding="utf-8")
+
+    assert "Enterprise" not in content
 
 
 def test_default_paths_use_cwd(monkeypatch, tmp_path) -> None:

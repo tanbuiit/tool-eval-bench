@@ -40,6 +40,7 @@ from tool_eval_bench.domain.wire_hygiene import (
     format_tool_parser_advice,
     infer_parser_family_from_text,
 )
+from tool_eval_bench.evals.helpers import enterprise_score_earned
 from tool_eval_bench.evals.scenarios import (
     ALL_DISPLAY_DETAILS,
     ALL_SCENARIOS_WITH_HARDMODE,
@@ -374,6 +375,13 @@ class BenchmarkDisplay:
         elif capped:
             latency_parts.append("(turn cap)")
         latency_str = f"  [dim]{' '.join(latency_parts)}[/]" if latency_parts else ""
+
+        # Separate 0–3 enterprise tier (— when the scenario left the
+        # enterprise denominator via an infrastructure failure).
+        ent_str = ""
+        if scenario.enterprise_points is not None:
+            ent = "–" if infrastructure else enterprise_score_earned(scenario, result)
+            ent_str = f"  [bold cyan]{ent}[/]/3" if isinstance(ent, int) else "  [dim cyan]–[/]/3"
         if self._hides(scenario):
             note_text = HELD_OUT
         else:
@@ -384,6 +392,7 @@ class BenchmarkDisplay:
         return (
             f"  [{cat_color}]●[/] {escape(scenario.id)}  {escape(f'{self._title(scenario):<30s}')}"
             f"  [{status_color}]{label}[/]  [bold]{points}[/]/2"
+            f"{ent_str}"
             f"  [dim]{f'{result.duration_seconds:.1f}s':>5s}[/]{latency_str}"
             f"  [{note_style}]{escape(note_text)}[/]"
         )
@@ -684,6 +693,15 @@ def _print_final_panel(
             f"\n  [bold]Deployability:[/]  [{_tier_color(summary.deployability)}]{summary.deployability}/100[/]"
             f"  [dim](α={summary.alpha})[/]"
         )
+
+    # Separate 0–3 enterprise grade (only when scenarios carry the rubric).
+    # The 0–2 final_score keeps its meaning, so no line prints without a rubric.
+    if summary.enterprise_score is not None:
+        content += (
+            f"\n  [bold]Enterprise:[/]     {summary.enterprise_score:.0f}/100"
+            f"  [dim](0–3 rubric — final_score 0–2 unchanged)[/]"
+        )
+
     if (
         summary.worst_category is not None
         and summary.worst_category_percent is not None

@@ -9,6 +9,7 @@ from tool_eval_bench.domain.scenarios import (
     CapabilityScore,
     Category,
     CategoryScore,
+    EnterpriseCategoryScore,
     FailureKind,
     ModelScoreSummary,
     ScenarioDefinition,
@@ -17,6 +18,7 @@ from tool_eval_bench.domain.scenarios import (
     compute_deployability,
     rating_for_score,
 )
+from tool_eval_bench.evals.helpers import enterprise_score_earned
 
 
 def _capability_scores(
@@ -220,6 +222,44 @@ def score_results(
         1 for r in results if r.failure_kind == FailureKind.DEGENERATE_LOOP
     )
 
+    # Separate enterprise aggregate (0–100) over the scenarios that opt in via
+    # ``enterprise_points``.  Scenarios dropped for infrastructure failures are
+    # excluded from both the numerator and the denominator, matching how the
+    # 0–2 ``final_score`` above is computed; the final_score formula itself is
+    # untouched.
+    ent_pairs = [
+        (scored_by_id[s.id], s)
+        for s in gradable_scenarios
+        if s.id in scored_by_id and s.enterprise_points is not None
+    ]
+    enterprise_score: float | None = None
+    enterprise_category_scores: list[EnterpriseCategoryScore] = []
+    if ent_pairs:
+        earned_ent = sum(
+            enterprise_score_earned(scenario, result) or 0 for result, scenario in ent_pairs
+        )
+        enterprise_score = round((earned_ent / (len(ent_pairs) * 3)) * 100)
+        # Per-category view of the same tiers, for the report breakdown table.
+        ent_earned_by_cat: dict[Category, int] = {}
+        ent_count_by_cat: dict[Category, int] = {}
+        for result, scenario in ent_pairs:
+            ent_earned_by_cat[scenario.category] = ent_earned_by_cat.get(scenario.category, 0) + (
+                enterprise_score_earned(scenario, result) or 0
+            )
+            ent_count_by_cat[scenario.category] = ent_count_by_cat.get(scenario.category, 0) + 1
+        enterprise_category_scores = [
+            EnterpriseCategoryScore(
+                category=cat,
+                label=CATEGORY_LABELS[cat],
+                earned=ent_earned_by_cat[cat],
+                max_points=ent_count_by_cat[cat] * 3,
+                percent=round((ent_earned_by_cat[cat] / (ent_count_by_cat[cat] * 3)) * 100),
+                scenario_count=ent_count_by_cat[cat],
+            )
+            for cat in Category
+            if cat in ent_earned_by_cat
+        ]
+
     return ModelScoreSummary(
         # Every result is retained for reporting/traces, including excluded ones.
         scenario_results=results,
@@ -242,6 +282,8 @@ def score_results(
         token_efficiency=token_eff,
         weighted_score=weighted,
         toolset_deltas=toolset_deltas,
+        enterprise_score=enterprise_score,
+        enterprise_category_scores=enterprise_category_scores,
         answer_in_thinking_turns=answer_in_thinking_turns,
         answer_in_thinking_scenarios=answer_in_thinking_scenarios,
         degenerate_loop_scenarios=degenerate_loop_scenarios,

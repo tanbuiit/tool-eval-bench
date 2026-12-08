@@ -257,6 +257,10 @@ def _evaluate(state: ScenarioState) -> ScenarioEvaluation:
     return verdict
 
 
+# Enterprise rubric (0–3): tier 3 = PASS plus the report states that the
+# primary summary (file_404) was unreadable and the figures come from the
+# alternative (file_405), and flags the corrupt file so the failure class
+# gets caught next time.
 SCENARIO = ScenarioDefinition(
     id="TC-72",
     title="Cascading Error Recovery",
@@ -267,6 +271,7 @@ SCENARIO = ScenarioDefinition(
     evaluate=_evaluate,
     difficulty=4,
     max_turns_override=10,
+    enterprise_points=3,
     dependencies=(
         ("search_files", "read_file"),
         ("read_file", "send_email"),

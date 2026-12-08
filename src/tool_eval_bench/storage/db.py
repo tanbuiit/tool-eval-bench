@@ -353,6 +353,10 @@ class RunRepository:
         model_name = config_dict.get("model") or run_data.get("model") or "unknown"
         scores_json = None if scores_is_null else _json_dumps(scores)
         metadata_json = _json_dumps(raw_metadata if raw_metadata is not None else {})
+        # The dedicated column mirrors the top-level ``enterprise_score`` key of
+        # the scores payload (``None`` = no scenario carried a rubric) so
+        # leaderboard/compare queries need not parse ``scores_json``.
+        enterprise_score = scores.get("enterprise_score")
         now = datetime.now(timezone.utc).isoformat()
         status = (
             status_override if status_override is not None else run_data.get("status", "completed")
@@ -368,6 +372,7 @@ class RunRepository:
             run_data.get("run_type", "tool_eval"),
             run_data.get("report_path"),
             session_id,
+            enterprise_score,
         )
         return row, traces, scores_is_null, has_scenario_results
 
@@ -397,9 +402,10 @@ class RunRepository:
                     """
                     INSERT INTO scenario_runs(
                         run_id, created_at, status, model, config_json,
-                        scores_json, metadata_json, run_type, report_path, session_id
+                        scores_json, metadata_json, run_type, report_path, session_id,
+                        enterprise_score
                     )
-                    VALUES(?,?,?,?,?,?,?,?,?,?)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(run_id) DO UPDATE SET
                       created_at=excluded.created_at,
                       status=excluded.status,
@@ -409,7 +415,8 @@ class RunRepository:
                       metadata_json=excluded.metadata_json,
                       run_type=excluded.run_type,
                       report_path=excluded.report_path,
-                      session_id=COALESCE(excluded.session_id, scenario_runs.session_id)
+                      session_id=COALESCE(excluded.session_id, scenario_runs.session_id),
+                      enterprise_score=excluded.enterprise_score
                     """,
                     row_values,
                 )
@@ -450,9 +457,10 @@ class RunRepository:
                     """
                     INSERT INTO scenario_runs(
                         run_id, created_at, status, model, config_json,
-                        scores_json, metadata_json, run_type, report_path, session_id
+                        scores_json, metadata_json, run_type, report_path, session_id,
+                        enterprise_score
                     )
-                    VALUES(?,?,?,?,?,?,?,?,?,?)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(run_id) DO UPDATE SET
                       created_at=excluded.created_at,
                       status='running',
@@ -468,7 +476,8 @@ class RunRepository:
                       metadata_json=excluded.metadata_json,
                       run_type=excluded.run_type,
                       report_path=COALESCE(scenario_runs.report_path, excluded.report_path),
-                      session_id=COALESCE(excluded.session_id, scenario_runs.session_id)
+                      session_id=COALESCE(excluded.session_id, scenario_runs.session_id),
+                      enterprise_score=COALESCE(scenario_runs.enterprise_score, excluded.enterprise_score)
                     """,
                     row_values,
                 )

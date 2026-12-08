@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def add_column(conn: sqlite3.Connection, ddl: str) -> None:
@@ -107,5 +107,15 @@ def init_db(conn: sqlite3.Connection) -> None:
                 "ON scenario_runs(report_path) WHERE report_path IS NOT NULL"
             )
             version = 6
+        if version < 7:
+            # Nullable enterprise aggregate (0–100) for the 3-scale
+            # enterprise grading; ``NULL`` = the run graded no scenarios
+            # that carry an ``enterprise_points`` rubric.
+            if "enterprise_score" not in columns:
+                add_column(
+                    conn,
+                    "ALTER TABLE scenario_runs ADD COLUMN enterprise_score REAL",
+                )
+            version = 7
         if version != int(conn.execute("PRAGMA user_version").fetchone()[0]):
             conn.execute(f"PRAGMA user_version = {version}")

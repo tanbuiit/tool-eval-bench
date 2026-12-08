@@ -47,6 +47,9 @@ from tool_eval_bench.evals.helpers._dates import (
 from tool_eval_bench.evals.helpers._dates import (
     utc_offset_aliases as _utc_offset_aliases,
 )
+from tool_eval_bench.evals.helpers._enterprise import (
+    enterprise_score_earned,
+)
 from tool_eval_bench.evals.helpers._intent import (
     asks_for_clarification,
     contains_refusal,
@@ -191,6 +194,7 @@ __all__ = [
     "datetime_matches",
     "days_after_reference",
     "email_result_is_sent",
+    "enterprise_score_earned",
     "fail_eval",
     "first_call",
     "first_call_without_error",

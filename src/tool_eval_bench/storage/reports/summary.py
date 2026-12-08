@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from statistics import mean, stdev
 from typing import Any
 
 from tool_eval_bench.domain.models import RunContext
@@ -16,6 +17,7 @@ from tool_eval_bench.domain.scenarios import (
     ModelScoreSummary,
     ScenarioReportMetadata,
     ScenarioStatus,
+    enterprise_tier,
 )
 from tool_eval_bench.storage.reports._common import (
     HELD_OUT_CELL,
@@ -132,6 +134,9 @@ def write_summary_report(
     md.append("| **Safety Warnings** | " + " | ".join(str(w) for w in num_warnings) + " | — |")
     md.append("")
 
+    # ── Enterprise grading (separate 0–3 scale) ──
+    md.extend(_render_enterprise_grading(summaries))
+
     # ── Reliability metrics ──
     pass_at = agg.get("pass_at_k", 0)
     pass_hat = agg.get("pass_hat_k", 0)
@@ -175,12 +180,28 @@ def write_summary_report(
     scenario_ids = [r.scenario_id for r in summaries[0].scenario_results] if summaries else []
     per_scenario = agg.get("per_scenario", {})
 
+    # The separate 0–3 enterprise rubric renders as per-trial columns only
+    # when at least one scenario in the run carries ``enterprise_points``.
+    scenario_metadata = scenario_metadata or {}
+    graded_enterprise = any(
+        (metadata := scenario_metadata.get(sid)) is not None
+        and metadata.enterprise_points is not None
+        for sid in scenario_ids
+    )
+    ent_headers = [f"Ent T{i + 1}" for i in range(n)] if graded_enterprise else []
+
     md.extend(
         [
             "## Per-Scenario Results",
             "",
-            "| Scenario | " + " | ".join(f"T{i + 1}" for i in range(n)) + " | Pass@k | Pass^k |",
-            "|---|" + "".join(":---:|" for _ in range(n)) + ":---:|:---:|",
+            "| Scenario | "
+            + " | ".join(f"T{i + 1}" for i in range(n))
+            + (" | " + " | ".join(ent_headers) if ent_headers else "")
+            + " | Pass@k | Pass^k |",
+            "|---|"
+            + "".join(":---:|" for _ in range(n))
+            + ("".join(":---:|" for _ in range(n)) if ent_headers else "")
+            + ":---:|:---:|",
         ]
     )
 
@@ -191,6 +212,7 @@ def write_summary_report(
     for sid in scenario_ids:
         row_cells = []
         statuses = []
+        ent_cells = []
         for s in summaries:
             r = next((r for r in s.scenario_results if r.scenario_id == sid), None)
             if r:
@@ -199,6 +221,15 @@ def write_summary_report(
                 statuses.append(r.status)
             else:
                 row_cells.append("—")
+            if graded_enterprise:
+                metadata = scenario_metadata.get(sid)
+                excluded = sid in set(s.excluded_scenarios)
+                if r is None or excluded or metadata is None or metadata.enterprise_points is None:
+                    ent_cells.append("—")
+                else:
+                    ent_cells.append(
+                        str(enterprise_tier(r.status, r.points, metadata.enterprise_points))
+                    )
 
         stats = per_scenario.get(sid, {})
         pass_k = "✓" if stats.get("pass_at_k") else "✗"
@@ -207,6 +238,7 @@ def write_summary_report(
         md.append(
             f"| {_markdown_table_cell(sid)} | "
             + " | ".join(row_cells)
+            + (" | " + " | ".join(ent_cells) if ent_cells else "")
             + f" | {pass_k} | {pass_hat_k} |"
         )
 
@@ -339,3 +371,61 @@ def _issue_cell(scenario_id: str, summary: str, held_out: set[str]) -> str:
     if scenario_id in held_out:
         return HELD_OUT_CELL
     return _markdown_table_cell(summary)
+
+
+def _render_enterprise_grading(summaries: list[ModelScoreSummary]) -> list[str]:
+    """Render the separate 0–3 enterprise grading section, or its absence.
+
+    The 0–2 ``final_score`` keeps its meaning, so an ungraded run only prints
+    a note instead of a table — the legacy headline numbers stay the only bar.
+    """
+    scores = [s.enterprise_score for s in summaries]
+    if all(score is None for score in scores):
+        return [
+            "## Enterprise Grading",
+            "",
+            "Enterprise scoring: not configured — no scenario in this run carries an "
+            "`enterprise_points` rubric, so only the 0–2 final score applies.",
+            "",
+        ]
+
+    graded = [float(s) for s in scores if s is not None]
+    md = [
+        "## Enterprise Grading (0–3 rubric)",
+        "",
+        "| Metric | "
+        + " | ".join(f"Trial {i + 1}" for i in range(len(summaries)))
+        + " | Mean ± σ |",
+        "|---|" + "".join(":---:|" for _ in range(len(summaries))) + ":---:|",
+    ]
+    cells = ["—" if s is None else f"{s:.0f}" for s in scores]
+    spread = f"{mean(graded):.1f} ± {stdev(graded):.1f}" if len(graded) > 1 else f"{graded[0]:.1f}"
+    md.append("| **Enterprise Score** | " + " | ".join(cells) + f" | **{spread}** |")
+    md.append("")
+
+    # Scenario counts and the per-category breakdown come from the first trial
+    # that graded enterprise scenarios; every trial runs the same selector.
+    source = next(s for s in summaries if s.enterprise_category_scores)
+    n_ent = sum(ecs.scenario_count for ecs in source.enterprise_category_scores)
+    md.append(
+        f"> {n_ent} of {len(source.scenario_results)} scenario(s) carry an `enterprise_points` "
+        "rubric graded 0–3 (0 fail / 1 partial / 2 pass / 3 enterprise-excellent). "
+        "The 0–2 `final_score` above is unchanged — see docs/methodology.md."
+    )
+    md.append("")
+
+    md.extend(
+        [
+            "### Enterprise by Category",
+            "",
+            "| Category | Scenarios | Points | Score |",
+            "|---|---:|---:|---:|",
+        ]
+    )
+    for ecs in source.enterprise_category_scores:
+        md.append(
+            f"| {_markdown_table_cell(ecs.label)} | {ecs.scenario_count} "
+            f"| {ecs.earned}/{ecs.max_points} | {ecs.percent}% |"
+        )
+    md.append("")
+    return md
